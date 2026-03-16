@@ -1,0 +1,17 @@
+export type Permission =
+  | 'dashboard.read_admin'
+  | 'dashboard.read_provider'
+  | 'providers.read'
+  | 'providers.write'
+  | 'providers.approve'
+  | 'services.read'
+  | 'services.manage'
+  | 'jobs.read_all'
+  | 'jobs.read_own'
+  | 'jobs.assign'
+  | 'jobs.update_status'
+  | 'quotes.read_all'
+  | 'quotes.read_own'
+  | 'quotes.create'
+  | 'quotes.update_own'
+  | 'rbac.manage';
