@@ -9,18 +9,13 @@ import { ErrorState } from '@/components/shared/ErrorState';
 import { AdminDashboard } from '@/features/dashboard/components/AdminDashboard';
 import { ProviderDashboard } from '@/features/dashboard/components/ProviderDashboard';
 import { useDashboardData } from '@/features/dashboard/hooks/useDashboardData';
-import { usePermissions } from '@/features/rbac/hooks/usePermissions';
-import { DashboardMockMode } from '@/features/dashboard/types';
 import { cn } from '@/lib/utils/cn';
 import { RefreshCw } from 'lucide-react';
 
 type View = 'admin' | 'provider' | null;
 
 export function DashboardScreen() {
-  const { data, status, mode, setMode, refresh, error } = useDashboardData();
-  const { can } = usePermissions();
-  const canSeeAdmin = can('dashboard.read_admin');
-  const canSeeProvider = can('dashboard.read_provider');
+  const { canSeeAdmin, canSeeProvider, admin, provider } = useDashboardData();
   const defaultView: View = canSeeAdmin ? 'admin' : canSeeProvider ? 'provider' : null;
   const [activeView, setActiveView] = useState<View>(defaultView);
 
@@ -41,6 +36,9 @@ export function DashboardScreen() {
     [canSeeAdmin, canSeeProvider],
   );
 
+  const activeState = activeView === 'admin' ? admin : provider;
+  const activeData = activeState.data;
+
   const renderDashboard = () => {
     if (!canSeeAdmin && !canSeeProvider) {
       return (
@@ -53,18 +51,21 @@ export function DashboardScreen() {
       );
     }
 
-    if (status === 'loading') {
+    if (activeState.isLoading) {
       return <LoadingState label="Syncing dashboard data..." />;
     }
 
-    if (status === 'error') {
+    if (activeState.isError) {
       return (
         <ErrorState
           title="Dashboard unavailable"
-          description={error ?? 'We were unable to load the metrics preview.'}
+          description={activeState.error?.message ?? 'We were unable to load the metrics.'}
           action={
             <button
-              onClick={() => setMode('ready')}
+              onClick={() => {
+                admin.refetch();
+                provider.refetch();
+              }}
               className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-rose-600 shadow"
             >
               Retry
@@ -74,7 +75,7 @@ export function DashboardScreen() {
       );
     }
 
-    if (!data || !activeView) {
+    if (!activeView || !activeData) {
       return (
         <SectionCard>
           <EmptyState
@@ -85,11 +86,7 @@ export function DashboardScreen() {
       );
     }
 
-    return activeView === 'admin' ? (
-      <AdminDashboard data={data.admin} />
-    ) : (
-      <ProviderDashboard data={data.provider} />
-    );
+    return activeView === 'admin' ? <AdminDashboard data={activeData} /> : <ProviderDashboard data={activeData} />;
   };
 
   return (
@@ -106,7 +103,18 @@ export function DashboardScreen() {
                 onChange={(next) => setActiveView(next as View)}
               />
             )}
-            <PreviewStateControl mode={mode} onSelect={setMode} onRefresh={refresh} />
+            {(canSeeAdmin || canSeeProvider) && (
+              <button
+                onClick={() => {
+                  admin.refetch();
+                  provider.refetch();
+                }}
+                className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 shadow-sm transition hover:text-slate-900"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Refresh
+              </button>
+            )}
           </div>
         }
       />
@@ -141,51 +149,6 @@ function ToggleGroup({
           </button>
         );
       })}
-    </div>
-  );
-}
-
-function PreviewStateControl({
-  mode,
-  onSelect,
-  onRefresh,
-}: {
-  mode: DashboardMockMode;
-  onSelect: (mode: DashboardMockMode) => void;
-  onRefresh: () => void;
-}) {
-  const options: { label: string; value: DashboardMockMode }[] = [
-    { label: 'Live', value: 'ready' },
-    { label: 'Loading', value: 'loading' },
-    { label: 'Error', value: 'error' },
-    { label: 'Empty', value: 'empty' },
-  ];
-
-  return (
-    <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs shadow-sm">
-      <span className="text-slate-500">Preview state:</span>
-      {options.map((option) => {
-        const active = option.value === mode;
-        return (
-          <button
-            key={option.value}
-            onClick={() => onSelect(option.value)}
-            className={cn(
-              'rounded-full px-2 py-0.5 font-semibold transition',
-              active ? 'bg-brand-600 text-white' : 'text-slate-600 hover:text-slate-900',
-            )}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-      <button
-        onClick={onRefresh}
-        className="rounded-full p-1 text-slate-500 transition hover:text-slate-900"
-        title="Refresh data"
-      >
-        <RefreshCw className="h-3.5 w-3.5" />
-      </button>
     </div>
   );
 }

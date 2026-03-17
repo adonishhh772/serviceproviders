@@ -1,37 +1,41 @@
 'use client';
 
-import { useCallback, useMemo } from 'react';
-import { Quote } from '@/features/quotes/types';
+import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { quotesApi } from '@/features/quotes/api/quotesApi';
+import { QuoteListParams, QuoteRecord } from '@/features/quotes/types';
+import { mapQuoteResponse } from '@/features/quotes/utils/mapQuote';
+import { mapPaginatedResponse } from '@/types/pagination';
 import { useAuthStore } from '@/store/authStore';
-import { usePermissions } from '@/features/rbac/hooks/usePermissions';
-import { useApiData } from '@/hooks/useApiData';
-import { apiClient } from '@/lib/api/client';
 
-export function useQuotesData() {
+export function useQuotesData(params: QuoteListParams) {
   const session = useAuthStore((state) => state.session);
-  const { can } = usePermissions();
-  const canReadAll = can('quotes.read_all');
 
-  const fetchQuotes = useCallback(() => apiClient.quotes.list(), []);
-  const { data, status, error, refresh } = useApiData(fetchQuotes, { enabled: Boolean(session) });
+  const query = useQuery({
+    queryKey: ['quotes', params],
+    queryFn: () =>
+      quotesApi.list({
+        page: params.page,
+        pageSize: params.pageSize,
+        statuses: params.statuses,
+        jobId: params.jobId,
+      }),
+    enabled: Boolean(session),
+    select: (response) => {
+      const mapped = mapPaginatedResponse(response);
+      return { ...mapped, items: mapped.items.map((quote) => mapQuoteResponse(quote)) };
+    },
+  });
 
-  const quotes = useMemo(() => {
-    if (!session) return [];
-    const dataset = data ?? [];
-    if (canReadAll) return dataset;
-    return dataset.filter((quote) => quote.provider.id === session.user.id);
-  }, [canReadAll, data, session]);
-
-  const getQuoteById = useCallback(
-    (id: string): Quote | undefined => quotes.find((quote) => quote.id === id),
-    [quotes],
-  );
+  const quotes = useMemo<QuoteRecord[]>(() => query.data?.items ?? [], [query.data]);
 
   return {
     quotes,
-    status,
-    error,
-    refresh,
-    getQuoteById,
+    page: query.data?.page ?? params.page,
+    totalPages: query.data?.totalPages ?? 1,
+    total: query.data?.total ?? 0,
+    status: query.status,
+    error: query.error ? query.error.message : null,
+    refresh: query.refetch,
   };
 }

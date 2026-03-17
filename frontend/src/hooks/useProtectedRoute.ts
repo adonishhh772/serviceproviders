@@ -6,14 +6,25 @@ import { useAuthStore } from '@/store/authStore';
 
 export const useProtectedRoute = () => {
   const session = useAuthStore((state) => state.session);
+  const status = useAuthStore((state) => state.status);
+  const hydrate = useAuthStore((state) => state.hydrate);
   const router = useRouter();
   const pathname = usePathname();
 
   useEffect(() => {
-    if (!session) {
+    if (status === 'idle') {
+      hydrate();
+    }
+  }, [status, hydrate]);
+
+  useEffect(() => {
+    if (status === 'unauthenticated') {
       router.replace(`/login?next=${pathname}`);
     }
-  }, [session, router, pathname]);
+  }, [status, router, pathname]);
 
-  return session;
+  return {
+    session,
+    isLoading: status === 'idle' || status === 'loading',
+  };
 };

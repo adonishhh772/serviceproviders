@@ -4,9 +4,18 @@ import { ReactNode } from 'react';
 import { SidebarNav } from './SidebarNav';
 import { TopBar } from './TopBar';
 import { useProtectedRoute } from '@/hooks/useProtectedRoute';
+import { LoadingState } from '@/components/shared/LoadingState';
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const session = useProtectedRoute();
+  const { session, isLoading } = useProtectedRoute();
+  if (isLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <LoadingState label="Loading dashboard..." />
+      </div>
+    );
+  }
+
   if (!session) return null;
 
   return (

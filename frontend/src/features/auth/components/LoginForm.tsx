@@ -2,14 +2,8 @@
 
 import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useMutation } from '@tanstack/react-query';
 import { useAuthStore } from '@/store/authStore';
-import { Role } from '@/types/auth';
-
-const roleOptions: { label: string; value: Role }[] = [
-  { label: 'Admin', value: 'ADMIN' },
-  { label: 'Provider', value: 'PROVIDER' },
-  { label: 'Super Admin', value: 'SUPER_ADMIN' },
-];
 
 export function LoginForm() {
   const login = useAuthStore((state) => state.login);
@@ -17,12 +11,24 @@ export function LoginForm() {
   const params = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<Role>('ADMIN');
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    login({ email, role });
-    router.replace(params.get('next') || '/dashboard');
+  const mutation = useMutation({
+    mutationFn: login,
+    onSuccess: () => {
+      setFormError(null);
+      router.replace(params.get('next') || '/dashboard');
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : 'Unable to sign in. Please try again.';
+      setFormError(message);
+    },
+  });
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    setFormError(null);
+    mutation.mutate({ email, password });
   };
 
   return (
@@ -37,7 +43,7 @@ export function LoginForm() {
           type="email"
           required
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(event) => setEmail(event.target.value)}
           className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none"
         />
       </label>
@@ -47,29 +53,17 @@ export function LoginForm() {
           type="password"
           required
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(event) => setPassword(event.target.value)}
           className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none"
         />
       </label>
-      <label className="block text-sm font-medium text-slate-700">
-        Role
-        <select
-          className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-          value={role}
-          onChange={(e) => setRole(e.target.value as Role)}
-        >
-          {roleOptions.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      {formError && <p className="text-sm text-rose-600">{formError}</p>}
       <button
         type="submit"
-        className="w-full rounded-xl bg-brand-600 py-2 text-sm font-semibold text-white shadow"
+        disabled={mutation.isPending}
+        className="w-full rounded-xl bg-brand-600 py-2 text-sm font-semibold text-white shadow disabled:cursor-not-allowed disabled:opacity-60"
       >
-        Sign in
+        {mutation.isPending ? 'Signing in...' : 'Sign in'}
       </button>
     </form>
   );

@@ -1,37 +1,41 @@
 'use client';
 
-import { useCallback, useMemo } from 'react';
-import { Job } from '@/features/jobs/types';
+import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { jobsApi } from '@/features/jobs/api/jobsApi';
+import { JobListParams, JobRecord } from '@/features/jobs/types';
+import { mapJobResponse } from '@/features/jobs/utils/mapJob';
+import { mapPaginatedResponse } from '@/types/pagination';
 import { useAuthStore } from '@/store/authStore';
-import { usePermissions } from '@/features/rbac/hooks/usePermissions';
-import { useApiData } from '@/hooks/useApiData';
-import { apiClient } from '@/lib/api/client';
 
-export function useJobsData() {
+export function useJobsData(params: JobListParams) {
   const session = useAuthStore((state) => state.session);
-  const { can } = usePermissions();
-  const canReadAll = can('jobs.read_all');
 
-  const fetchJobs = useCallback(() => apiClient.jobs.list(), []);
-  const { data, status, error, refresh } = useApiData(fetchJobs, { enabled: Boolean(session) });
+  const query = useQuery({
+    queryKey: ['jobs', params],
+    queryFn: () =>
+      jobsApi.list({
+        page: params.page,
+        pageSize: params.pageSize,
+        statuses: params.statuses,
+        serviceId: params.serviceId,
+      }),
+    enabled: Boolean(session),
+    select: (response) => {
+      const mapped = mapPaginatedResponse(response);
+      return { ...mapped, items: mapped.items.map((job) => mapJobResponse(job)) };
+    },
+  });
 
-  const jobs = useMemo(() => {
-    if (!session) return [];
-    const dataset = data ?? [];
-    if (canReadAll) return dataset;
-    return dataset.filter((job) => job.assignedProvider.id === session.user.id);
-  }, [canReadAll, data, session]);
-
-  const getJobById = useCallback(
-    (id: string): Job | undefined => jobs.find((job) => job.id === id),
-    [jobs],
-  );
+  const jobs = useMemo<JobRecord[]>(() => query.data?.items ?? [], [query.data]);
 
   return {
     jobs,
-    status,
-    error,
-    refresh,
-    getJobById,
+    page: query.data?.page ?? params.page,
+    totalPages: query.data?.totalPages ?? 1,
+    total: query.data?.total ?? 0,
+    status: query.status,
+    error: query.error ? query.error.message : null,
+    refresh: query.refetch,
   };
 }

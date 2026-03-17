@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ColumnDef } from '@tanstack/react-table';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { FilterBar } from '@/components/shared/FilterBar';
@@ -9,32 +9,53 @@ import { DataTable } from '@/components/shared/DataTable';
 import { StatusChip } from '@/components/shared/StatusChip';
 import { SectionCard } from '@/components/shared/SectionCard';
 import { DataStateBoundary } from '@/features/dashboard/components/DataStateBoundary';
+import { PaginationControls } from '@/components/shared/PaginationControls';
 import { useJobsData } from '@/features/jobs/hooks/useJobsData';
-import { Job, jobStatusMeta, JobStatusCode } from '@/features/jobs/types';
+import { useJobMutations } from '@/features/jobs/hooks/useJobMutations';
+import { JobRecord, jobStatusMeta, JobStatusCode } from '@/features/jobs/types';
 import { usePermissions } from '@/features/rbac/hooks/usePermissions';
 
-type TableJob = Job;
+type TableJob = JobRecord;
 
 export function JobsScreen() {
   const router = useRouter();
-  const { jobs, status, error, refresh } = useJobsData();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { can } = usePermissions();
   const canAssign = can('jobs.assign');
   const canUpdate = can('jobs.update_status');
+  const { assignProvider, updateStatus, isMutating } = useJobMutations();
 
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | JobStatusCode>('all');
-  const [priorityFilter, setPriorityFilter] = useState<'all' | Job['priority']>('all');
+  const pageParam = Number(searchParams.get('page') ?? '1');
+  const statusParam = (searchParams.get('status') as JobStatusCode | 'all') ?? 'all';
+  const [priorityFilter, setPriorityFilter] = useState<'all' | TableJob['priority']>('all');
+  const [search, setSearch] = useState(searchParams.get('search') ?? '');
+
+  const updateQuery = (nextParams: Record<string, string | null>) => {
+    const next = new URLSearchParams(searchParams.toString());
+    Object.entries(nextParams).forEach(([key, value]) => {
+      if (!value) next.delete(key);
+      else next.set(key, value);
+    });
+    const queryString = next.toString();
+    router.replace(queryString ? `${pathname}?${queryString}` : pathname, { scroll: false });
+  };
+
+  const listParams = {
+    page: pageParam,
+    pageSize: 20,
+    statuses: statusParam === 'all' ? undefined : [statusParam],
+  };
+
+  const { jobs, status, error, refresh, totalPages, page } = useJobsData(listParams);
 
   const filteredJobs = useMemo(() => {
     return jobs.filter((job) => {
-      const matchesStatus = statusFilter === 'all' || job.status === statusFilter;
       const matchesPriority = priorityFilter === 'all' || job.priority === priorityFilter;
-      const searchTarget = `${job.id} ${job.reference} ${job.customer.name} ${job.location}`.toLowerCase();
-      const matchesSearch = searchTarget.includes(search.trim().toLowerCase());
-      return matchesStatus && matchesPriority && matchesSearch;
+      const target = `${job.id} ${job.reference} ${job.customer.name} ${job.location}`.toLowerCase();
+      return matchesPriority && target.includes(search.trim().toLowerCase());
     });
-  }, [jobs, priorityFilter, search, statusFilter]);
+  }, [jobs, priorityFilter, search]);
 
   const columns = useMemo<ColumnDef<TableJob>[]>(() => {
     return [
@@ -87,7 +108,7 @@ export function JobsScreen() {
         cell: ({ row }) => (
           <div>
             <p className="text-sm text-slate-800">{row.original.assignedProvider.name}</p>
-            <p className="text-xs text-slate-500">Rating {row.original.assignedProvider.rating}</p>
+            <p className="text-xs text-slate-500">{row.original.assignedProvider.rating}</p>
           </div>
         ),
       },
@@ -99,6 +120,29 @@ export function JobsScreen() {
     ];
   }, []);
 
+  const handleAssign = async (jobId: string) => {
+    const providerId = window.prompt('Enter provider ID to assign:');
+    if (!providerId) return;
+    try {
+      await assignProvider({ jobId, providerId });
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleStatusUpdate = async (jobId: string, currentStatus: JobStatusCode) => {
+    const nextStatus = window.prompt(
+      `Enter new status (${Object.keys(jobStatusMeta).join(', ')}):`,
+      currentStatus,
+    ) as JobStatusCode | null;
+    if (!nextStatus) return;
+    try {
+      await updateStatus({ jobId, newStatus: nextStatus });
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -109,12 +153,15 @@ export function JobsScreen() {
       <FilterBar
         searchPlaceholder="Search jobs, customers, or locations"
         searchValue={search}
-        onSearchChange={setSearch}
+        onSearchChange={(value) => {
+          setSearch(value);
+          updateQuery({ search: value || null, page: '1' });
+        }}
         filters={[
           {
             id: 'status',
             label: 'Status',
-            value: statusFilter,
+            value: statusParam,
             options: [
               { label: 'All', value: 'all' },
               ...Object.entries(jobStatusMeta).map(([value, meta]) => ({
@@ -122,7 +169,7 @@ export function JobsScreen() {
                 value,
               })),
             ],
-            onChange: (val) => setStatusFilter(val as typeof statusFilter),
+            onChange: (val) => updateQuery({ status: val === 'all' ? null : val, page: '1' }),
           },
           {
             id: 'priority',
@@ -141,7 +188,7 @@ export function JobsScreen() {
 
       <SectionCard title="Job list" description="Unified list shared by admins and providers with RBAC filters.">
         <DataStateBoundary
-          isLoading={status === 'idle' || status === 'loading'}
+          isLoading={status === 'pending'}
           error={error}
           isEmpty={filteredJobs.length === 0}
           loadingLabel="Loading jobs..."
@@ -158,17 +205,34 @@ export function JobsScreen() {
               <div className="flex gap-2">
                 <button
                   className="rounded-xl border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700"
-                  onClick={() => router.push(`/jobs/${job.id}`)}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    router.push(`/jobs/${job.id}`);
+                  }}
                 >
                   View
                 </button>
                 {canUpdate && (
-                  <button className="rounded-xl border border-slate-200 px-3 py-1 text-xs font-semibold text-brand-600">
+                  <button
+                    className="rounded-xl border border-slate-200 px-3 py-1 text-xs font-semibold text-brand-600 disabled:opacity-60"
+                    disabled={isMutating}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleStatusUpdate(job.id, job.status);
+                    }}
+                  >
                     Update
                   </button>
                 )}
                 {canAssign && (
-                  <button className="rounded-xl bg-slate-900 px-3 py-1 text-xs font-semibold text-white">
+                  <button
+                    className="rounded-xl bg-slate-900 px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
+                    disabled={isMutating}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleAssign(job.id);
+                    }}
+                  >
                     Assign
                   </button>
                 )}
@@ -177,6 +241,13 @@ export function JobsScreen() {
           />
         </DataStateBoundary>
       </SectionCard>
+
+      <PaginationControls
+        page={page}
+        totalPages={totalPages}
+        isDisabled={status === 'pending'}
+        onPageChange={(nextPage) => updateQuery({ page: String(nextPage) })}
+      />
     </div>
   );
 }

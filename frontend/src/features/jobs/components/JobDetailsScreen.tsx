@@ -1,31 +1,69 @@
 'use client';
 
 import { useMemo } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { SummaryStrip } from '@/components/shared/SummaryStrip';
 import { SectionCard } from '@/components/shared/SectionCard';
 import { TimelineCard } from '@/components/shared/TimelineCard';
 import { DetailSidePanel } from '@/components/shared/DetailSidePanel';
-import { StatusChip } from '@/components/shared/StatusChip';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { LoadingState } from '@/components/shared/LoadingState';
 import { ErrorState } from '@/components/shared/ErrorState';
-import { useJobsData } from '@/features/jobs/hooks/useJobsData';
-import { jobStatusMeta } from '@/features/jobs/types';
-import { quoteStatusMeta } from '@/features/quotes/types';
+import { useJob } from '@/features/jobs/hooks/useJob';
+import { useJobMutations } from '@/features/jobs/hooks/useJobMutations';
+import { jobStatusMeta, JobStatusCode } from '@/features/jobs/types';
 import { usePermissions } from '@/features/rbac/hooks/usePermissions';
 
 export function JobDetailsScreen({ jobId }: { jobId: string }) {
   const router = useRouter();
-  const { getJobById, status, error, refresh } = useJobsData();
   const { can } = usePermissions();
   const canAssign = can('jobs.assign');
   const canUpdateStatus = can('jobs.update_status');
+  const { job, status, error, refresh } = useJob(jobId);
+  const { assignProvider, updateStatus, isMutating } = useJobMutations(jobId);
 
-  const job = useMemo(() => getJobById(jobId), [getJobById, jobId]);
-  const isLoading = status === 'idle' || status === 'loading';
+  const isLoading = status === 'pending';
+
+  const summaryItems = useMemo(() => {
+    if (!job) return [];
+    const statusMeta = jobStatusMeta[job.status];
+    return [
+      { label: 'Status', value: statusMeta.label, description: statusMeta.description, tone: statusMeta.tone },
+      { label: 'Scheduled', value: job.scheduledFor, description: job.duration },
+      { label: 'Job value', value: job.value, description: job.priority },
+      { label: 'Provider', value: job.assignedProvider.name, description: job.assignedProvider.rating },
+    ];
+  }, [job]);
+
+  const handleAssign = async () => {
+    if (!job) return;
+    const providerId = window.prompt('Enter provider ID to assign:');
+    if (!providerId) return;
+    try {
+      await assignProvider({ jobId: job.id, providerId });
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleStatusUpdate = async () => {
+    if (!job) return;
+    const nextStatus = window.prompt(
+      `Enter new status (${Object.keys(jobStatusMeta).join(', ')}):`,
+      job.status,
+    ) as JobStatusCode | null;
+    if (!nextStatus) return;
+    if (!jobStatusMeta[nextStatus]) {
+      console.error('Invalid status');
+      return;
+    }
+    try {
+      await updateStatus({ jobId: job.id, newStatus: nextStatus });
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   if (isLoading) {
     return <LoadingState label="Loading job details..." />;
@@ -69,15 +107,6 @@ export function JobDetailsScreen({ jobId }: { jobId: string }) {
     );
   }
 
-  const statusMeta = jobStatusMeta[job.status];
-
-  const summaryItems = [
-    { label: 'Status', value: statusMeta.label, description: statusMeta.description, tone: statusMeta.tone },
-    { label: 'Scheduled', value: job.scheduledFor, description: job.eta ? `ETA ${job.eta}` : job.duration },
-    { label: 'Job value', value: job.value, description: job.priority },
-    { label: 'Provider', value: job.assignedProvider.name, description: `Rating ${job.assignedProvider.rating}` },
-  ];
-
   return (
     <div className="space-y-6">
       <PageHeader
@@ -105,11 +134,11 @@ export function JobDetailsScreen({ jobId }: { jobId: string }) {
               </div>
               <div>
                 <dt className="text-xs uppercase tracking-wide text-slate-500">Phone</dt>
-                <dd>{job.customer.phone}</dd>
+                <dd>{job.customer.phone ?? '—'}</dd>
               </div>
               <div>
                 <dt className="text-xs uppercase tracking-wide text-slate-500">Email</dt>
-                <dd>{job.customer.email}</dd>
+                <dd>{job.customer.email ?? '—'}</dd>
               </div>
               <div>
                 <dt className="text-xs uppercase tracking-wide text-slate-500">Address</dt>
@@ -129,12 +158,12 @@ export function JobDetailsScreen({ jobId }: { jobId: string }) {
                 <dd>{job.service.category}</dd>
               </div>
               <div>
-                <dt className="text-xs uppercase tracking-wide text-slate-500">SLA</dt>
-                <dd>{job.service.sla}</dd>
-              </div>
-              <div>
                 <dt className="text-xs uppercase tracking-wide text-slate-500">Duration</dt>
                 <dd>{job.duration}</dd>
+              </div>
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-slate-500">Location</dt>
+                <dd>{job.location}</dd>
               </div>
             </dl>
             {job.service.notes && (
@@ -142,35 +171,9 @@ export function JobDetailsScreen({ jobId }: { jobId: string }) {
             )}
           </SectionCard>
 
-          {job.quote && (
-            <SectionCard
-              title="Quote summary"
-              description={`Quote ${job.quote.id}`}
-              actions={
-                <Link href={`/quotes/${job.quote.id}`} className="text-sm font-semibold text-brand-600">
-                  View quote
-                </Link>
-              }
-            >
-              <div className="grid gap-4 sm:grid-cols-3">
-                <div>
-                  <p className="text-xs uppercase tracking-wide text-slate-500">Amount</p>
-                  <p className="text-lg font-semibold text-slate-900">{job.quote.amount}</p>
-                </div>
-                <div>
-                  <p className="text-xs uppercase tracking-wide text-slate-500">Expires</p>
-                  <p className="text-lg font-semibold text-slate-900">{job.quote.expires}</p>
-                </div>
-                <div>
-                  <p className="text-xs uppercase tracking-wide text-slate-500">Status</p>
-                  <StatusChip
-                    label={quoteStatusMeta[job.quote.status].label}
-                    tone={quoteStatusMeta[job.quote.status].tone}
-                  />
-                </div>
-              </div>
-            </SectionCard>
-          )}
+          <SectionCard title="Internal notes">
+            <p className="text-sm text-slate-600">{job.notes ?? 'No notes recorded yet.'}</p>
+          </SectionCard>
 
           <TimelineCard title="Activity timeline" events={job.timeline} />
         </div>
@@ -181,17 +184,28 @@ export function JobDetailsScreen({ jobId }: { jobId: string }) {
             description="Actions adjust based on your permissions."
             actions={[
               ...(canUpdateStatus
-                ? [{ label: 'Update Status', tone: 'primary' as const }]
+                ? [
+                    {
+                      label: 'Update Status',
+                      tone: 'primary' as const,
+                      disabled: isMutating,
+                      onClick: handleStatusUpdate,
+                    },
+                  ]
                 : []),
-              ...(canAssign ? [{ label: 'Reassign Provider', tone: 'ghost' as const }] : []),
-              { label: 'Message Customer', tone: 'ghost' as const },
+              ...(canAssign
+                ? [
+                    {
+                      label: job.assignedProvider.id ? 'Reassign Provider' : 'Assign Provider',
+                      tone: 'ghost' as const,
+                      disabled: isMutating,
+                      onClick: handleAssign,
+                    },
+                  ]
+                : []),
             ]}
-            footer="Actions are mocked for now. The real integration will trigger workflows."
+            footer="Actions call the FastAPI jobs endpoints directly."
           />
-
-          <SectionCard title="Internal notes">
-            <p className="text-sm text-slate-600">{job.notes ?? 'No notes recorded yet.'}</p>
-          </SectionCard>
         </div>
       </div>
     </div>

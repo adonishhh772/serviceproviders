@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ColumnDef } from '@tanstack/react-table';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { FilterBar } from '@/components/shared/FilterBar';
@@ -9,29 +9,50 @@ import { SectionCard } from '@/components/shared/SectionCard';
 import { DataTable } from '@/components/shared/DataTable';
 import { StatusChip } from '@/components/shared/StatusChip';
 import { DataStateBoundary } from '@/features/dashboard/components/DataStateBoundary';
+import { PaginationControls } from '@/components/shared/PaginationControls';
 import { useQuotesData } from '@/features/quotes/hooks/useQuotesData';
-import { Quote, quoteStatusMeta, QuoteStatus } from '@/features/quotes/types';
+import { useQuoteMutations } from '@/features/quotes/hooks/useQuoteMutations';
+import { QuoteRecord, quoteStatusMeta, QuoteStatus } from '@/features/quotes/types';
 import { usePermissions } from '@/features/rbac/hooks/usePermissions';
 
-type TableQuote = Quote;
+type TableQuote = QuoteRecord;
 
 export function QuotesScreen() {
   const router = useRouter();
-  const { quotes, status, error, refresh } = useQuotesData();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { can } = usePermissions();
   const canUpdate = can('quotes.update_own');
+  const { updateQuote, isMutating } = useQuoteMutations();
 
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | QuoteStatus>('all');
+  const pageParam = Number(searchParams.get('page') ?? '1');
+  const statusParam = (searchParams.get('status') as QuoteStatus | 'all') ?? 'all';
+  const [search, setSearch] = useState(searchParams.get('search') ?? '');
+
+  const updateQuery = (nextParams: Record<string, string | null>) => {
+    const next = new URLSearchParams(searchParams.toString());
+    Object.entries(nextParams).forEach(([key, value]) => {
+      if (!value) next.delete(key);
+      else next.set(key, value);
+    });
+    const queryString = next.toString();
+    router.replace(queryString ? `${pathname}?${queryString}` : pathname, { scroll: false });
+  };
+
+  const listParams = {
+    page: pageParam,
+    pageSize: 20,
+    statuses: statusParam === 'all' ? undefined : [statusParam],
+  };
+
+  const { quotes, status, error, refresh, totalPages, page } = useQuotesData(listParams);
 
   const filteredQuotes = useMemo(() => {
     return quotes.filter((quote) => {
-      const matchesStatus = statusFilter === 'all' || quote.status === statusFilter;
       const target = `${quote.id} ${quote.customer.name} ${quote.service}`.toLowerCase();
-      const matchesSearch = target.includes(search.trim().toLowerCase());
-      return matchesStatus && matchesSearch;
+      return target.includes(search.trim().toLowerCase());
     });
-  }, [quotes, search, statusFilter]);
+  }, [quotes, search]);
 
   const columns = useMemo<ColumnDef<TableQuote>[]>(() => {
     return [
@@ -96,6 +117,21 @@ export function QuotesScreen() {
     ];
   }, []);
 
+  const handleUpdate = async (quoteId: string) => {
+    const amount = window.prompt('Enter new amount (numeric):');
+    if (!amount) return;
+    const parsed = Number(amount);
+    if (Number.isNaN(parsed)) {
+      console.error('Invalid amount');
+      return;
+    }
+    try {
+      await updateQuote({ quoteId, amount: parsed });
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -106,12 +142,15 @@ export function QuotesScreen() {
       <FilterBar
         searchPlaceholder="Search quotes or customers"
         searchValue={search}
-        onSearchChange={setSearch}
+        onSearchChange={(value) => {
+          setSearch(value);
+          updateQuery({ search: value || null, page: '1' });
+        }}
         filters={[
           {
             id: 'status',
             label: 'Status',
-            value: statusFilter,
+            value: statusParam,
             options: [
               { label: 'All', value: 'all' },
               ...Object.entries(quoteStatusMeta).map(([value, meta]) => ({
@@ -119,14 +158,14 @@ export function QuotesScreen() {
                 value,
               })),
             ],
-            onChange: (val) => setStatusFilter(val as typeof statusFilter),
+            onChange: (val) => updateQuery({ status: val === 'all' ? null : val, page: '1' }),
           },
         ]}
       />
 
       <SectionCard title="Quote list" description="RBAC-aware quote pipeline.">
         <DataStateBoundary
-          isLoading={status === 'idle' || status === 'loading'}
+          isLoading={status === 'pending'}
           error={error}
           isEmpty={filteredQuotes.length === 0}
           loadingLabel="Loading quotes..."
@@ -143,23 +182,38 @@ export function QuotesScreen() {
               <div className="flex gap-2">
                 <button
                   className="rounded-xl border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700"
-                  onClick={() => router.push(`/quotes/${quote.id}`)}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    router.push(`/quotes/${quote.id}`);
+                  }}
                 >
                   View
                 </button>
                 {canUpdate && (
-                  <button className="rounded-xl border border-slate-200 px-3 py-1 text-xs font-semibold text-brand-600">
+                  <button
+                    className="rounded-xl border border-slate-200 px-3 py-1 text-xs font-semibold text-brand-600 disabled:opacity-60"
+                    disabled={isMutating}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleUpdate(quote.id);
+                    }}
+                  >
                     Update
                   </button>
                 )}
-                <button className="rounded-xl bg-slate-900 px-3 py-1 text-xs font-semibold text-white">
-                  Remind
-                </button>
+                <button className="rounded-xl bg-slate-900 px-3 py-1 text-xs font-semibold text-white">Remind</button>
               </div>
             )}
           />
         </DataStateBoundary>
       </SectionCard>
+
+      <PaginationControls
+        page={page}
+        totalPages={totalPages}
+        isDisabled={status === 'pending'}
+        onPageChange={(nextPage) => updateQuery({ page: String(nextPage) })}
+      />
     </div>
   );
 }

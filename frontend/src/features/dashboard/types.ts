@@ -125,10 +125,73 @@ export type ProviderDashboardData = {
 };
 
 export type DashboardData = {
-  admin: AdminDashboardData;
-  provider: ProviderDashboardData;
+  admin: AdminDashboardData | null;
+  provider: ProviderDashboardData | null;
 };
 
-export type DashboardStatus = 'loading' | 'ready' | 'error';
+export type JobStatusCode =
+  | 'request_received'
+  | 'matching'
+  | 'quote_pending'
+  | 'quote_submitted'
+  | 'quote_accepted'
+  | 'provider_assigned'
+  | 'on_the_way'
+  | 'arrived'
+  | 'job_started'
+  | 'paused'
+  | 'completed'
+  | 'cancelled';
 
-export type DashboardMockMode = 'ready' | 'loading' | 'error' | 'empty';
+export type StatusCountResponse = {
+  status: JobStatusCode;
+  count: number;
+};
+
+export type AdminDashboardSummaryResponse = {
+  total_providers: number;
+  active_providers: number;
+  pending_provider_approvals: number;
+  total_jobs: number;
+  jobs_by_status: StatusCountResponse[];
+  pending_quotes: number;
+  recent_jobs: {
+    id: string;
+    customer_name: string;
+    status: JobStatusCode;
+    created_at: string;
+  }[];
+};
+
+export type ProviderDashboardSummaryResponse = {
+  assigned_jobs: number;
+  active_jobs: number;
+  pending_quotes: number;
+  completed_jobs: number;
+  onboarding_status: string | null;
+};
+
+export const createEmptyAdminDashboardData = (): AdminDashboardData => ({
+  kpis: [],
+  recentJobs: [],
+  pendingApprovals: [],
+  quoteSummary: {
+    totalRequests: 0,
+    outstandingQuotes: 0,
+    totalValue: 'GBP 0',
+    approvedValue: 'GBP 0',
+    conversionRate: '0%',
+    recentQuotes: [],
+  },
+  jobsByStatus: [],
+  quickActions: [],
+});
+
+export const createEmptyProviderDashboardData = (): ProviderDashboardData => ({
+  kpis: [],
+  activeJobs: [],
+  pendingQuotes: [],
+  schedule: [],
+  onboarding: { completion: 0, steps: [] },
+  earnings: { week: '—', net: 'GBP 0', pending: 'GBP 0', platformFees: 'GBP 0' },
+});

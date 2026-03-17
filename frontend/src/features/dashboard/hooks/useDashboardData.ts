@@ -1,41 +1,168 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
-import { DashboardData, DashboardMockMode, DashboardStatus } from '@/features/dashboard/types';
-import { useApiData } from '@/hooks/useApiData';
-import { apiClient } from '@/lib/api/client';
+import { useMemo } from 'react';
+import { UseQueryResult, useQuery } from '@tanstack/react-query';
+import { dashboardApi } from '@/features/dashboard/api/dashboardApi';
+import {
+  AdminDashboardData,
+  AdminDashboardSummaryResponse,
+  JobStatusCode,
+  ProviderDashboardData,
+  ProviderDashboardSummaryResponse,
+} from '@/features/dashboard/types';
+import { usePermissions } from '@/features/rbac/hooks/usePermissions';
+import { StatusTone } from '@/types/status';
 
-const mapStatus = (status: 'idle' | 'loading' | 'success' | 'error'): DashboardStatus => {
-  if (status === 'success') return 'ready';
-  if (status === 'error') return 'error';
-  return 'loading';
+type QueryState<T> = {
+  data: T | null;
+  isLoading: boolean;
+  isError: boolean;
+  error: Error | null;
+  refetch: () => void;
 };
 
-export function useDashboardData(initialMode: DashboardMockMode = 'ready') {
-  const [mode, setMode] = useState<DashboardMockMode>(initialMode);
-  const shouldFetch = mode !== 'loading' && mode !== 'error';
-  const fetchMode = mode === 'loading' ? 'ready' : mode;
+const emptyQueryState = <T>(): QueryState<T> => ({
+  data: null,
+  isLoading: false,
+  isError: false,
+  error: null,
+  refetch: () => {},
+});
 
-  const fetchDashboard = useCallback(() => apiClient.dashboard.summary(fetchMode), [fetchMode]);
-  const { data, status, error, refresh } = useApiData(fetchDashboard, {
-    enabled: shouldFetch,
+const jobStatusMeta: Record<JobStatusCode, { label: string; tone: StatusTone }> = {
+  request_received: { label: 'Request received', tone: 'info' },
+  matching: { label: 'Matching', tone: 'info' },
+  quote_pending: { label: 'Quote pending', tone: 'warning' },
+  quote_submitted: { label: 'Quote submitted', tone: 'info' },
+  quote_accepted: { label: 'Quote accepted', tone: 'success' },
+  provider_assigned: { label: 'Provider assigned', tone: 'info' },
+  on_the_way: { label: 'On the way', tone: 'info' },
+  arrived: { label: 'Arrived', tone: 'info' },
+  job_started: { label: 'Job started', tone: 'info' },
+  paused: { label: 'Paused', tone: 'warning' },
+  completed: { label: 'Completed', tone: 'success' },
+  cancelled: { label: 'Cancelled', tone: 'danger' },
+};
+
+const formatNumber = (value: number) => new Intl.NumberFormat('en-GB').format(value);
+const formatDateTime = (value: string) =>
+  new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
+
+const mapAdminSummary = (payload: AdminDashboardSummaryResponse): AdminDashboardData => {
+  const kpis = [
+    { label: 'Total providers', value: formatNumber(payload.total_providers) },
+    { label: 'Active providers', value: formatNumber(payload.active_providers) },
+    { label: 'Pending approvals', value: formatNumber(payload.pending_provider_approvals) },
+    { label: 'Open jobs', value: formatNumber(payload.total_jobs) },
+  ];
+
+  const jobsByStatus = payload.jobs_by_status.map((item) => {
+    const meta = jobStatusMeta[item.status] ?? { label: item.status, tone: 'default' as StatusTone };
+    return { label: meta.label, value: item.count, tone: meta.tone };
   });
 
-  const derivedStatus: DashboardStatus = mode === 'error' ? 'error' : mode === 'loading' ? 'loading' : mapStatus(status);
-
-  const derivedData = useMemo<DashboardData | null>(() => {
-    if (mode === 'loading' || mode === 'error') return null;
-    return data ?? null;
-  }, [data, mode]);
-
-  const derivedError = mode === 'error' ? 'Dashboard preview forced error' : error;
+  const recentJobs = payload.recent_jobs.map((job) => {
+    const statusMeta = jobStatusMeta[job.status] ?? { label: job.status, tone: 'default' as StatusTone };
+    return {
+      id: job.id,
+      service: job.customer_name,
+      provider: '—',
+      location: formatDateTime(job.created_at),
+      eta: 'Created',
+      value: '—',
+      status: statusMeta,
+    };
+  });
 
   return {
-    data: derivedData,
-    status: derivedStatus,
-    error: derivedError,
-    mode,
-    setMode,
-    refresh,
+    kpis,
+    recentJobs,
+    pendingApprovals: [],
+    quoteSummary: {
+      totalRequests: payload.pending_quotes,
+      outstandingQuotes: payload.pending_quotes,
+      totalValue: 'GBP 0',
+      approvedValue: 'GBP 0',
+      conversionRate: '0%',
+      recentQuotes: [],
+    },
+    jobsByStatus,
+    quickActions: [],
   };
+};
+
+const mapProviderSummary = (payload: ProviderDashboardSummaryResponse): ProviderDashboardData => {
+  const kpis = [
+    { label: 'Assigned jobs', value: formatNumber(payload.assigned_jobs) },
+    { label: 'Active jobs', value: formatNumber(payload.active_jobs) },
+    { label: 'Completed jobs', value: formatNumber(payload.completed_jobs) },
+    { label: 'Pending quotes', value: formatNumber(payload.pending_quotes) },
+  ];
+
+  const onboardingStatus = (payload.onboarding_status ?? 'pending_review').replace(/_/g, ' ');
+  const onboardingCompletion = payload.onboarding_status === 'approved' ? 100 : 40;
+
+  return {
+    kpis,
+    activeJobs: [],
+    pendingQuotes: [],
+    schedule: [],
+    onboarding: {
+      completion: onboardingCompletion,
+      steps: [{ label: onboardingStatus, completed: payload.onboarding_status === 'approved' }],
+    },
+    earnings: { week: '—', net: 'GBP 0', pending: 'GBP 0', platformFees: 'GBP 0' },
+  };
+};
+
+const mapQueryToState = <TResponse, TMapped>(
+  query: UseQueryResult<TResponse, Error>,
+  mapFn: (data: TResponse) => TMapped,
+): QueryState<TMapped> => ({
+  data: query.data ? mapFn(query.data) : null,
+  isLoading: query.isLoading,
+  isError: query.isError,
+  error: query.error ?? null,
+  refetch: () => void query.refetch(),
+});
+
+export function useDashboardData(): {
+  canSeeAdmin: boolean;
+  canSeeProvider: boolean;
+  admin: QueryState<AdminDashboardData>;
+  provider: QueryState<ProviderDashboardData>;
+} {
+  const { can } = usePermissions();
+  const canSeeAdmin = can('dashboard.read_admin');
+  const canSeeProvider = can('dashboard.read_provider');
+
+  const adminQuery = useQuery({
+    queryKey: ['dashboard', 'admin'],
+    queryFn: dashboardApi.getAdminSummary,
+    enabled: canSeeAdmin,
+  });
+
+  const providerQuery = useQuery({
+    queryKey: ['dashboard', 'provider'],
+    queryFn: dashboardApi.getProviderSummary,
+    enabled: canSeeProvider,
+  });
+
+  const adminState = canSeeAdmin
+    ? mapQueryToState(adminQuery, mapAdminSummary)
+    : emptyQueryState<AdminDashboardData>();
+
+  const providerState = canSeeProvider
+    ? mapQueryToState(providerQuery, mapProviderSummary)
+    : emptyQueryState<ProviderDashboardData>();
+
+  return useMemo(
+    () => ({
+      canSeeAdmin,
+      canSeeProvider,
+      admin: adminState,
+      provider: providerState,
+    }),
+    [adminState, providerState, canSeeAdmin, canSeeProvider],
+  );
 }

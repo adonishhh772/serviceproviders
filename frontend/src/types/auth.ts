@@ -10,7 +10,12 @@ export type User = {
   permissions: Permission[];
 };
 
+export type AuthTokens = {
+  accessToken: string;
+  refreshToken: string;
+};
+
 export type Session = {
   user: User;
-  token: string;
+  tokens: AuthTokens;
 };

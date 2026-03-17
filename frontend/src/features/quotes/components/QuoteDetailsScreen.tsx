@@ -11,24 +11,55 @@ import { TimelineCard } from '@/components/shared/TimelineCard';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { LoadingState } from '@/components/shared/LoadingState';
 import { ErrorState } from '@/components/shared/ErrorState';
-import { quoteStatusMeta } from '@/features/quotes/types';
-import { useQuotesData } from '@/features/quotes/hooks/useQuotesData';
-import { useJobsData } from '@/features/jobs/hooks/useJobsData';
 import { StatusChip } from '@/components/shared/StatusChip';
+import { quoteStatusMeta } from '@/features/quotes/types';
+import { useQuote } from '@/features/quotes/hooks/useQuote';
+import { useQuoteMutations } from '@/features/quotes/hooks/useQuoteMutations';
+import { useJob } from '@/features/jobs/hooks/useJob';
 import { usePermissions } from '@/features/rbac/hooks/usePermissions';
 import { jobStatusMeta } from '@/features/jobs/types';
 
 export function QuoteDetailsScreen({ quoteId }: { quoteId: string }) {
   const router = useRouter();
-  const { getQuoteById, status, error, refresh } = useQuotesData();
-  const { getJobById, status: jobsStatus, error: jobsError } = useJobsData();
   const { can } = usePermissions();
   const canUpdate = can('quotes.update_own');
+  const { quote, status, error, refresh } = useQuote(quoteId);
+  const { submitQuote, withdrawQuote, isMutating } = useQuoteMutations(quoteId);
+  const { job: linkedJob, status: jobStatus, error: jobError } = useJob(quote?.jobId ?? '');
 
-  const quote = useMemo(() => getQuoteById(quoteId), [getQuoteById, quoteId]);
-  const linkedJob = useMemo(() => (quote ? getJobById(quote.jobId) : undefined), [getJobById, quote]);
-  const isLoading = status === 'idle' || status === 'loading';
-  const isJobContextLoading = jobsStatus === 'idle' || jobsStatus === 'loading';
+  const isLoading = status === 'pending';
+  const isJobContextLoading = jobStatus === 'pending';
+
+  const summaryItems = useMemo(() => {
+    if (!quote) return [];
+    const statusMeta = quoteStatusMeta[quote.status];
+    const customerName = linkedJob?.customer.name ?? quote.customer.name;
+    const customerLocation = linkedJob?.customer.address ?? quote.customer.location;
+    return [
+      { label: 'Quote amount', value: quote.amount, description: statusMeta.label, tone: statusMeta.tone },
+      { label: 'Estimated duration', value: quote.duration },
+      { label: 'Expires on', value: quote.expiresOn, description: quote.createdAt },
+      { label: 'Customer', value: customerName, description: customerLocation },
+    ];
+  }, [quote, linkedJob]);
+
+  const handleSubmit = async () => {
+    if (!quote) return;
+    try {
+      await submitQuote(quote.id);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleWithdraw = async () => {
+    if (!quote) return;
+    try {
+      await withdrawQuote(quote.id);
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   if (isLoading) {
     return <LoadingState label="Loading quote details..." />;
@@ -72,15 +103,6 @@ export function QuoteDetailsScreen({ quoteId }: { quoteId: string }) {
     );
   }
 
-  const statusMeta = quoteStatusMeta[quote.status];
-
-  const summaryItems = [
-    { label: 'Quote amount', value: quote.amount, description: statusMeta.label, tone: statusMeta.tone },
-    { label: 'Estimated duration', value: quote.duration },
-    { label: 'Expires on', value: quote.expiresOn, description: quote.createdAt },
-    { label: 'Customer', value: quote.customer.name, description: quote.customer.location },
-  ];
-
   return (
     <div className="space-y-6">
       <PageHeader
@@ -120,12 +142,10 @@ export function QuoteDetailsScreen({ quoteId }: { quoteId: string }) {
                   <p className="text-sm font-semibold text-slate-900">{linkedJob.customer.name}</p>
                   <p className="text-xs text-slate-500">{linkedJob.location}</p>
                 </div>
-                {linkedJob && (
-                  <div>
-                    <p className="text-xs uppercase tracking-wide text-slate-500">Status</p>
-                    <StatusChip label={jobStatusMeta[linkedJob.status].label} tone={jobStatusMeta[linkedJob.status].tone} />
-                  </div>
-                )}
+                <div>
+                  <p className="text-xs uppercase tracking-wide text-slate-500">Status</p>
+                  <StatusChip label={jobStatusMeta[linkedJob.status].label} tone={jobStatusMeta[linkedJob.status].tone} />
+                </div>
                 <div>
                   <p className="text-xs uppercase tracking-wide text-slate-500">Scheduled</p>
                   <p className="text-sm text-slate-800">{linkedJob.scheduledFor}</p>
@@ -138,12 +158,9 @@ export function QuoteDetailsScreen({ quoteId }: { quoteId: string }) {
             ) : (
               !isJobContextLoading && (
                 <p className="text-sm text-slate-600">
-                  {jobsError ? 'Job context unavailable right now.' : 'Job details are restricted for your role.'}
+                  {jobError ? 'Job context unavailable right now.' : 'Job details are restricted for your role.'}
                 </p>
               )
-            )}
-            {jobsStatus === 'error' && jobsError && (
-              <p className="mt-2 text-xs text-rose-600">Unable to load job context: {jobsError}</p>
             )}
             <Link href={`/jobs/${quote.jobId}`} className="mt-3 inline-flex text-sm font-semibold text-brand-600">
               Open job
@@ -162,11 +179,24 @@ export function QuoteDetailsScreen({ quoteId }: { quoteId: string }) {
             title="Quote actions"
             description="Next best actions"
             actions={[
-              ...(canUpdate ? [{ label: 'Edit quote', tone: 'primary' as const }] : []),
-              { label: 'Send customer reminder', tone: 'ghost' },
-              { label: 'Message provider', tone: 'ghost' },
+              ...(canUpdate
+                ? [
+                    {
+                      label: 'Submit quote',
+                      tone: 'primary' as const,
+                      disabled: isMutating,
+                      onClick: handleSubmit,
+                    },
+                    {
+                      label: 'Withdraw quote',
+                      tone: 'ghost' as const,
+                      disabled: isMutating,
+                      onClick: handleWithdraw,
+                    },
+                  ]
+                : []),
             ]}
-            footer="Actions are mocked until backend workflows are wired."
+            footer="Quote actions call FastAPI endpoints and refetch data."
           />
 
           <SectionCard title="Meta">

@@ -1,42 +1,70 @@
 'use client';
 
-import { useCallback, useMemo } from 'react';
-import { Service } from '@/features/services/types';
+import { useMemo } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePermissions } from '@/features/rbac/hooks/usePermissions';
-import { useApiData } from '@/hooks/useApiData';
-import { apiClient } from '@/lib/api/client';
+import { servicesApi } from '@/features/services/api/servicesApi';
+import { ServiceCategory, ServiceListParams, ServiceRecord, ServiceUpsertInput } from '@/features/services/types';
+import { mapServiceCategory, mapServiceRecord } from '@/features/services/utils/mapService';
+import { mapPaginatedResponse } from '@/types/pagination';
 
-export function useServicesData() {
+export function useServicesData(params: ServiceListParams) {
   const { can } = usePermissions();
   const canReadServices = can('services.read');
   const canManageServices = can('services.manage');
+  const queryClient = useQueryClient();
 
-  const fetchServices = useCallback(() => apiClient.services.list(), []);
-  const { data, status, error, refresh } = useApiData(fetchServices, {
-    enabled: canReadServices,
+  const categoriesQuery = useQuery({
+    queryKey: ['serviceCategories'],
+    queryFn: servicesApi.listCategories,
+    enabled: canReadServices || canManageServices,
+    select: (response) => response.map(mapServiceCategory),
   });
 
-  const services = useMemo(() => {
-    if (!canReadServices) return [];
-    return data ?? [];
-  }, [canReadServices, data]);
+  const servicesQuery = useQuery({
+    queryKey: ['services', params],
+    queryFn: () =>
+      servicesApi.listServices({
+        page: params.page,
+        pageSize: params.pageSize,
+        categoryId: params.categoryId,
+        bookingMode: params.bookingMode,
+        isActive: params.isActive,
+      }),
+    enabled: canReadServices,
+    select: (response) => mapPaginatedResponse(response),
+  });
 
-  const upsertService = useCallback(
-    async (service: Service) => {
-      if (!canManageServices) return;
-      await apiClient.services.upsert(service);
-      refresh();
+  const services = useMemo<ServiceRecord[]>(() => {
+    if (!servicesQuery.data) return [];
+    const categoryLookup = new Map((categoriesQuery.data ?? []).map((category) => [category.id, category.name]));
+    return servicesQuery.data.items.map((item) => mapServiceRecord(item, categoryLookup.get(item.category_id) ?? '—'));
+  }, [servicesQuery.data, categoriesQuery.data]);
+
+  const upsertMutation = useMutation({
+    mutationFn: async (payload: ServiceUpsertInput) => {
+      if (payload.id) {
+        await servicesApi.updateService(payload.id, payload);
+      } else {
+        await servicesApi.createService(payload);
+      }
     },
-    [canManageServices, refresh],
-  );
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['services'] });
+    },
+  });
 
   return {
-    services,
     canReadServices,
     canManageServices,
-    status,
-    error,
-    refresh,
-    upsertService,
+    services,
+    categories: categoriesQuery.data ?? [],
+    status: servicesQuery.status,
+    error: servicesQuery.error ? servicesQuery.error.message : null,
+    page: servicesQuery.data?.page ?? params.page,
+    totalPages: servicesQuery.data?.totalPages ?? 1,
+    refresh: servicesQuery.refetch,
+    upsertService: upsertMutation.mutateAsync,
+    isSaving: upsertMutation.isPending,
   };
 }

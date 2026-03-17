@@ -2,16 +2,16 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useMutation } from '@tanstack/react-query';
 import { useAuthStore } from '@/store/authStore';
-import { Role } from '@/types/auth';
 
-const accountTypes = [
+const accountTypes: { label: string; value: 'company' | 'sole' }[] = [
   { label: 'Company', value: 'company' },
   { label: 'Sole Provider', value: 'sole' },
 ];
 
 export function RegisterForm() {
-  const login = useAuthStore((state) => state.login);
+  const register = useAuthStore((state) => state.register);
   const router = useRouter();
   const [accountType, setAccountType] = useState<'company' | 'sole'>('company');
   const [form, setForm] = useState({
@@ -24,21 +24,43 @@ export function RegisterForm() {
     tradeCategory: '',
     postcode: '',
   });
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const showCompany = accountType === 'company';
+  const mutation = useMutation({
+    mutationFn: register,
+    onSuccess: () => {
+      setFormError(null);
+      router.replace('/dashboard');
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : 'Unable to create account.';
+      setFormError(message);
+    },
+  });
+
+  const showCompanyFields = accountType === 'company';
 
   const updateField = (name: keyof typeof form, value: string) => {
     setForm((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
     if (form.password !== form.confirm) {
-      alert('Passwords do not match');
+      setFormError('Passwords do not match.');
       return;
     }
-    login({ email: form.email, role: 'PROVIDER' });
-    router.replace('/dashboard');
+    setFormError(null);
+    mutation.mutate({
+      fullName: form.fullName,
+      email: form.email,
+      phone: form.phone,
+      password: form.password,
+      accountType,
+      companyName: showCompanyFields ? form.companyName : undefined,
+      tradeCategory: form.tradeCategory || undefined,
+      postcode: form.postcode || undefined,
+    });
   };
 
   return (
@@ -51,7 +73,7 @@ export function RegisterForm() {
             <button
               type="button"
               key={type.value}
-              onClick={() => setAccountType(type.value as 'company' | 'sole')}
+              onClick={() => setAccountType(type.value)}
               className={`rounded-2xl border px-4 py-3 text-left ${
                 accountType === type.value
                   ? 'border-brand-500 bg-brand-50 text-brand-700'
@@ -59,7 +81,9 @@ export function RegisterForm() {
               }`}
             >
               <p className="font-semibold">Register as {type.label}</p>
-              <p className="text-xs">{type.value === 'company' ? 'For registered businesses' : 'For independent pros'}</p>
+              <p className="text-xs">
+                {type.value === 'company' ? 'For registered businesses' : 'For independent pros'}
+              </p>
             </button>
           ))}
         </div>
@@ -72,7 +96,7 @@ export function RegisterForm() {
             <input
               required
               value={form.fullName}
-              onChange={(e) => updateField('fullName', e.target.value)}
+              onChange={(event) => updateField('fullName', event.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </label>
@@ -82,7 +106,7 @@ export function RegisterForm() {
               required
               type="email"
               value={form.email}
-              onChange={(e) => updateField('email', e.target.value)}
+              onChange={(event) => updateField('email', event.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </label>
@@ -91,17 +115,17 @@ export function RegisterForm() {
             <input
               required
               value={form.phone}
-              onChange={(e) => updateField('phone', e.target.value)}
+              onChange={(event) => updateField('phone', event.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </label>
-          {showCompany && (
+          {showCompanyFields && (
             <label className="text-sm text-slate-600">
               Company name
               <input
                 required
                 value={form.companyName}
-                onChange={(e) => updateField('companyName', e.target.value)}
+                onChange={(event) => updateField('companyName', event.target.value)}
                 className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
               />
             </label>
@@ -112,7 +136,7 @@ export function RegisterForm() {
               required
               type="password"
               value={form.password}
-              onChange={(e) => updateField('password', e.target.value)}
+              onChange={(event) => updateField('password', event.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </label>
@@ -122,7 +146,7 @@ export function RegisterForm() {
               required
               type="password"
               value={form.confirm}
-              onChange={(e) => updateField('confirm', e.target.value)}
+              onChange={(event) => updateField('confirm', event.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </label>
@@ -132,7 +156,7 @@ export function RegisterForm() {
             Trade category (optional)
             <input
               value={form.tradeCategory}
-              onChange={(e) => updateField('tradeCategory', e.target.value)}
+              onChange={(event) => updateField('tradeCategory', event.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </label>
@@ -140,16 +164,18 @@ export function RegisterForm() {
             Service area / Postcode (optional)
             <input
               value={form.postcode}
-              onChange={(e) => updateField('postcode', e.target.value)}
+              onChange={(event) => updateField('postcode', event.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </label>
         </div>
+        {formError && <p className="text-sm text-rose-600">{formError}</p>}
         <button
           type="submit"
-          className="w-full rounded-xl bg-brand-600 py-2 text-sm font-semibold text-white"
+          disabled={mutation.isPending}
+          className="w-full rounded-xl bg-brand-600 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
         >
-          Create account
+          {mutation.isPending ? 'Creating account...' : 'Create account'}
         </button>
       </div>
     </form>
